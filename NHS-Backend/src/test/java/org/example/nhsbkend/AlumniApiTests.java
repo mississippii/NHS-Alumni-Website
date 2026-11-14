@@ -641,8 +641,12 @@ class AlumniApiTests {
     @Test
     void visitsCountUp() {
         long before = visits.total().get("total");
-        assertEquals(before + 1, visits.visit().get("total")); // the first one creates the counter if needed
-        assertEquals(before + 2, visits.visit().get("total"));
+        String chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
+        assertEquals(before + 1, visits.visit(chrome).get("total")); // the first one creates the counter if needed
+        assertEquals(before + 2, visits.visit(chrome).get("total"));
         assertEquals(before + 2, visits.total().get("total")); // reading doesn't count
+        assertEquals(before + 2, visits.visit("Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36"
+                + " (KHTML, like Gecko) Chrome/153.0.8010.52 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)").get("total"));
+        assertEquals(before + 2, visits.visit(null).get("total")); // bots and UA-less clients don't count
     }
 }
