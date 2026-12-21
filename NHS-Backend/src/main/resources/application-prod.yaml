@@ -15,13 +15,16 @@ eureka:
     service-url:
       defaultZone: ${EUREKA_URL:http://admin:admin@10.10.10.16:8761/eureka}
 
-# PIN emails (Gmail app password). Only on the server: local runs and tests write PINs to the log instead.
+# PIN emails (Brevo SMTP; MAIL_USERNAME and MAIL_PASSWORD are in secrets.yaml). Only on the server: local runs and tests write PINs to the log instead.
 spring:
   mail:
-    host: smtp.gmail.com
+    host: smtp-relay.brevo.com
     port: 587
-    username: nhs.alumnus@gmail.com
-    password: ${MAIL_PASSWORD:dmgvlveovjymtmas}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}   # set in secrets.yaml, never here
     properties:
       mail.smtp.auth: true
       mail.smtp.starttls.enable: true
+
+nhs:
+  mail-from: no-reply@nhsalumni.org   # the domain must be verified in Brevo

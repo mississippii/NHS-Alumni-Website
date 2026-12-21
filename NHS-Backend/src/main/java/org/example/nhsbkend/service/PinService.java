@@ -44,11 +44,11 @@ public class PinService {
     private volatile LocalDate day = LocalDate.now();
     private final AtomicInteger sentToday = new AtomicInteger();
 
-    public PinService(ObjectProvider<JavaMailSender> mail, @Value("${spring.mail.username:}") String from,
-                @Value("${nhs.pin-daily-limit:400}") int dailyLimit) {
+    public PinService(ObjectProvider<JavaMailSender> mail, @Value("${nhs.mail-from:}") String from,
+                @Value("${nhs.pin-daily-limit:280}") int dailyLimit) {
         this.mail = mail;
         this.from = from;
-        this.dailyLimit = dailyLimit; // Gmail allows ~500 mails a day; keep headroom
+        this.dailyLimit = dailyLimit; // Brevo's free plan allows ~300 mails a day; keep headroom
     }
 
     public static String norm(String email) {
