@@ -239,11 +239,67 @@ class AlumniApiTests {
         }
         assertEquals(List.of("Newest", "Old friend"), api.comments().stream().map(AlumniController.Comment::comment).toList());
         assertEquals(3, api.batches().get(0).active()); // verified only: no memorial, unclaimed or pending
-        // likes: a bare count that never goes below 0, and liking doesn't move the comment
+        // likes: a bare count that never goes below 0
         assertEquals(List.of(1, 2, 1, 0, 0), java.util.stream.Stream.of(false, false, true, true, true).map(u -> api.like(1401001, u).get("likes")).toList());
+        var at = repo.findById(1401001L).orElseThrow().getUpdatedAt();
         api.like(1401001, false);
-        assertEquals(List.of("Newest", "Old friend"), api.comments().stream().map(AlumniController.Comment::comment).toList());
-        assertEquals(1, api.comments().get(1).likes());
+        assertEquals(at, repo.findById(1401001L).orElseThrow().getUpdatedAt()); // liking doesn't change the comment's time
+        assertEquals(List.of("Old friend", "Newest"), api.comments().stream().map(AlumniController.Comment::comment).toList()); // a like lifts it (hot order)
+        assertEquals(1, api.comments().get(0).likes());
+    }
+
+    @Test
+    void commentFromEventsNeedsAJoinedMemberWithoutOne() {
+        var now = java.time.Instant.now();
+        record P(long id, Alumnus.Status s, boolean dead, String bio, long ago) {}
+        for (var p : List.of(new P(201401001, Alumnus.Status.VERIFIED, false, null, 60), new P(201401002, Alumnus.Status.VERIFIED, false, "Mine", 30),
+                new P(201401003, Alumnus.Status.UNCLAIMED, false, null, 0), new P(201401004, Alumnus.Status.VERIFIED, true, null, 0),
+                new P(201401005, Alumnus.Status.VERIFIED, false, "Older", 90))) {
+            var a = new Alumnus();
+            a.setId(p.id()); a.setName("N" + p.id()); a.setBatch(2014); a.setDepartment("Science");
+            a.setStatus(p.s()); a.setDeceased(p.dead()); a.setBio(p.bio()); a.setUpdatedAt(now.minusSeconds(p.ago()));
+            repo.save(a);
+        }
+        var err = org.springframework.web.server.ResponseStatusException.class;
+        java.util.function.BiFunction<Long, String, Integer> code = (id, text) ->
+                assertThrows(err, () -> api.comment(new AlumniController.CommentIn(id, text))).getStatusCode().value();
+        assertEquals(400, code.apply(999999999L, "hi"));  // no such student
+        assertEquals(400, code.apply(201401004L, "hi"));  // memorial
+        assertEquals(409, code.apply(201401003L, "hi"));  // not joined yet
+        assertEquals(409, code.apply(201401002L, "hi"));  // already has one: never replaced by a typed ID
+        assertEquals(400, code.apply(201401001L, "  "));  // empty
+        assertEquals("Mine", repo.findById(201401002L).orElseThrow().getBio());
+
+        var c = api.comment(new AlumniController.CommentIn(1401001L, "  Hello all  ")); // old 7-digit ID still works
+        assertEquals(201401001L, c.id());
+        assertEquals("Hello all", c.comment());
+        assertEquals(List.of("Hello all", "Mine", "Older"), api.comments().stream().map(AlumniController.Comment::comment).toList()); // newest first
+        // hot order: a reply lifts an older comment above newer quiet ones
+        replyApi.reply(201401005, new org.example.nhsbkend.controller.ReplyController.ReplyIn(201401002L, "Hi", null));
+        assertEquals(List.of("Older", "Hello all", "Mine"), api.comments().stream().map(AlumniController.Comment::comment).toList());
+
+        // admin removes a comment with its replies and likes; then the member may post again
+        api.like(201401005, false);
+        assertThrows(err, () -> replyApi.deleteComment(null, 201401005));                 // admin only
+        replyApi.deleteComment("test", 201401005);
+        assertEquals(List.of("Hello all", "Mine"), api.comments().stream().map(AlumniController.Comment::comment).toList());
+        assertEquals(0, repo.findById(201401005L).orElseThrow().getLikes());
+        assertEquals(0, replyRepo.count());
+        assertEquals("Back", api.comment(new AlumniController.CommentIn(201401005L, "Back")).comment());
+        assertEquals("Back", api.comments().get(0).comment()); // just posted: on top
+    }
+
+    @Test
+    void hotOrderWeighsAgeRepliesAndLikes() {
+        var now = java.time.Instant.now();
+        java.util.function.Function<long[], AlumniController.Comment> c = v -> new AlumniController.Comment(1, "N", 2014, "Science", null, "x",
+                now.minusSeconds(v[0] * 3600), (int) v[2], java.util.Collections.nCopies((int) v[1], null));
+        double fresh = c.apply(new long[]{0, 0, 0}).hot(now), dayOld = c.apply(new long[]{24, 0, 0}).hot(now);
+        assertTrue(fresh > dayOld);                                                   // newer wins when equal
+        assertTrue(c.apply(new long[]{24, 1, 0}).hot(now) > c.apply(new long[]{24, 0, 1}).hot(now)); // a reply beats a like
+        assertTrue(c.apply(new long[]{24, 0, 3}).hot(now) > dayOld);                 // likes lift
+        assertTrue(c.apply(new long[]{6, 3, 5}).hot(now) > fresh);                    // a lively comment stays above a new quiet one
+        assertTrue(c.apply(new long[]{24 * 30, 10, 20}).hot(now) < fresh);            // but not forever
     }
 
     @Test

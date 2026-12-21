@@ -1,22 +1,18 @@
-import { listComments, listEvents } from '../../api/public.js';
-import { PageHeader, SectionHead } from '../../components/page.jsx';
+import { listComments } from '../../api/public.js';
+import { PageHeader } from '../../components/page.jsx';
 import { useAsync, useTitle } from '../../lib/hooks.js';
 import Comments from './Comments.jsx';
-import EventList from './EventList.jsx';
 
-/** /events: every upcoming event and all comments. */
+/** /events: all comments, with a button to write one. (Upcoming events show on the home page.) */
 export default function Events() {
   useTitle('Events');
-  const events = useAsync(listEvents, []);
   const comments = useAsync(listComments, []);
   return (
     <>
       <PageHeader crumbs={[[null, 'Events']]} />
-      <section className="section">
+      <section className="section events-page">
         <div className="wrap">
-          <SectionHead title="Upcoming events" />
-          {events.data && <EventList list={events.data} />}
-          {comments.data?.length > 0 && <Comments list={comments.data} />}
+          {comments.data && <Comments list={comments.data} write />}
         </div>
       </section>
     </>

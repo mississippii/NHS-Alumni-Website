@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteReply } from '../../api/admin.js';
-import { addReply, likeComment } from '../../api/public.js';
+import { deleteComment, deleteReply } from '../../api/admin.js';
+import { addComment, addReply, likeComment } from '../../api/public.js';
 import { Avatar } from '../../components/Avatar.jsx';
 import { Icon } from '../../components/Icon.jsx';
 import { shortDate, studentId } from '../../lib/format.js';
@@ -106,7 +106,7 @@ function Replies({ c, replyTo, setReplyTo, startReply, me, notMe }) {
 }
 
 /** One comment, Facebook style: photo, a bubble with "Name ✓ · Batch 2011" and the text (long ones folded), then date · Like. */
-function Comment({ c }) {
+function Comment({ c, onDelete }) {
   const to = `/alumni/${studentId(c.id)}`;
   const long = c.comment.length > 220 || c.comment.split('\n').length > 4;
   const [open, setOpen] = useState(false);
@@ -124,7 +124,7 @@ function Comment({ c }) {
     likeComment(c.id, undo).then(r => setLikes(r.likes)).catch(() => {});
   };
   return (
-    <article className="comment">
+    <article className="comment" id={`c-${c.id}`}>
       <Link to={to} tabIndex={-1} aria-hidden="true"><Avatar person={c} size="sm" /></Link>
       <div className="comment-main">
         <div className="comment-bubble">
@@ -142,6 +142,7 @@ function Comment({ c }) {
             <Icon name="like" />{likes > 0 ? likes : ''} Like
           </button>
           <button type="button" className="comment-like" onClick={() => startReply({ name: c.name })}>Reply</button>
+          {onDelete && <button type="button" className="comment-like" onClick={onDelete}>Delete</button>}
         </div>
         <Replies c={c} replyTo={replyTo} setReplyTo={setReplyTo} startReply={startReply} me={me} notMe={notMe} />
         {asking && <StudentIdDialog onClose={() => setAsking(null)}
@@ -151,14 +152,74 @@ function Comment({ c }) {
   );
 }
 
-/** Members' comments, newest first. With `limit`, only the first few and a link to the Events page for the rest. */
-export default function Comments({ list, limit }) {
-  const shown = limit ? list.slice(0, limit) : list;
+/** "Write a comment" popup: "As Name · Not you?", the text, Post. The server allows one comment per member. */
+function CommentDialog({ me, onPosted, onClose, onNotMe }) {
+  const ref = useRef(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => { ref.current.showModal(); }, []);
+  const send = async e => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      onPosted(await addComment(me.id, text));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <dialog ref={ref} className="pin-dialog sheet-min" onClose={onClose} aria-labelledby="cmt-title">
+      <form onSubmit={send}>
+        <div className="sheet-min-head">
+          <h2 id="cmt-title">Write a comment</h2>
+          <button type="button" className="sheet-min-x" aria-label="Close" onClick={() => ref.current.close()}><Icon name="x" /></button>
+        </div>
+        <p className="sheet-min-sub">As <b>{me.name}</b> · <button type="button" className="comment-more" onClick={onNotMe}>Not you?</button></p>
+        <textarea className="input textarea" required autoFocus rows="4" maxLength={2000} placeholder="Share news, a memory or a hello…"
+          aria-label="Your comment" value={text} onChange={e => setText(e.target.value)} />
+        <p className="sheet-min-note">One comment per member. To edit it later, use “Update my profile”.</p>
+        {error && <p className="err" role="alert">{error}</p>}
+        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>{busy ? 'Posting…' : 'Post'}</button>
+      </form>
+    </dialog>
+  );
+}
+
+/**
+ * Members' comments, hottest first (the server's order). With `limit`, only the first few and a link to the Events
+ * page for the rest. With `write`, a small floating "✎ Comment" pill that asks for the Student ID (once), then the text.
+ * A logged-in admin sees Delete on each comment.
+ */
+export default function Comments({ list, limit, write }) {
+  const [items, setItems] = useState(list);
+  const [step, setStep] = useState(null); // null | 'id' | 'write'
+  const shown = limit ? items.slice(0, limit) : items;
+  const me = getMe();
+  const token = adminToken();
+  const posted = c => {
+    setItems(l => [c, ...l]);
+    setStep(null);
+    requestAnimationFrame(() => document.getElementById(`c-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  };
+  const remove = async c => {
+    if (!confirm(`Delete ${c.name}’s comment and its replies?`)) return;
+    try { await deleteComment(token, c.id); setItems(l => l.filter(x => x.id !== c.id)); } catch (err) { alert(err.message); }
+  };
   return (
     <div className="comments">
       <h3 className="comments-title">Comments</h3>
-      {shown.map(c => <Comment key={c.id} c={c} />)}
-      {shown.length < list.length && <Link className="link comments-all" to="/events">See all {list.length} comments<Icon name="arrow" /></Link>}
+      {write && !items.length && <p className="text-3">No comments yet. Be the first to say hello.</p>}
+      {shown.map(c => <Comment key={c.id} c={c} onDelete={token ? () => remove(c) : null} />)}
+      {shown.length < items.length && <Link className="link comments-all" to="/events">See all {items.length} comments<Icon name="arrow" /></Link>}
+      {/* room at the end so the floating button never sits on the last comment */}
+      {write && <div aria-hidden="true" className="fab-room" />}
+      {write && !step && <button type="button" className="fab" onClick={() => setStep(getMe() ? 'write' : 'id')}><Icon name="edit" />Comment</button>}
+      {step === 'id' && <StudentIdDialog note="Your comment shows with your name and photo." onClose={() => setStep(s => (s === 'id' ? null : s))}
+        onDone={m => { setMe(m); setStep('write'); }} />}
+      {step === 'write' && me && <CommentDialog me={me} onPosted={posted} onClose={() => setStep(s => (s === 'write' ? null : s))}
+        onNotMe={() => { setMe(null); setStep('id'); }} />}
     </div>
   );
 }

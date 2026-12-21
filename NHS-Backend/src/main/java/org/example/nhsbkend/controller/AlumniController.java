@@ -173,18 +173,57 @@ public class AlumniController {
 
     /** A member's comment, shown with their photo on the Events section. */
     public record Comment(long id, String name, int batch, String group, String photo, String comment, java.time.Instant at, int likes,
-                          List<ReplyController.ReplyItem> replies) {}
+                          List<ReplyController.ReplyItem> replies) {
+        static Comment of(Alumnus a, List<ReplyController.ReplyItem> replies) {
+            return new Comment(a.getId(), a.getName(), a.getBatch(), a.getDepartment(), Card.blank(a.getPhotoUrl()), a.getBio().strip(),
+                    a.getUpdatedAt(), a.getLikes(), replies);
+        }
 
-    /** Comments from joined members (not memorials), newest first. */
+        /**
+         * "Hot" score, like Hacker News: replies count double, likes once, and both fade with age. A new comment starts
+         * near the top; a lively one stays there; old quiet ones sink.
+         * ponytail: weights (2 per reply, 1 per like, gravity 1.5) are a guess; tune them here if the order feels off.
+         */
+        public double hot(java.time.Instant now) {
+            double hours = at == null ? 1e6 : Math.max(0, java.time.Duration.between(at, now).toSeconds() / 3600.0);
+            return (1 + 2 * replies.size() + likes) / Math.pow(hours + 2, 1.5);
+        }
+    }
+
+    /** Comments from joined members (not memorials), hottest first: newer, more replies and more likes rank higher (see {@link Comment#hot}). */
     @GetMapping("/comments")
     public List<Comment> comments() {
+        var now = java.time.Instant.now();
         var list = repo.findByStatusAndDeceasedFalseAndBioIsNotNullOrderByUpdatedAtDescIdDesc(Alumnus.Status.VERIFIED).stream()
                 .filter(a -> !a.getBio().isBlank()).toList();
         var byComment = replyApi.under(list.stream().map(Alumnus::getId).toList());
         return list.stream()
-                .map(a -> new Comment(a.getId(), a.getName(), a.getBatch(), a.getDepartment(), Card.blank(a.getPhotoUrl()), a.getBio().strip(), a.getUpdatedAt(), a.getLikes(),
-                        byComment.getOrDefault(a.getId(), List.of())))
+                .map(a -> Comment.of(a, byComment.getOrDefault(a.getId(), List.of())))
+                .sorted(java.util.Comparator.comparingDouble((Comment c) -> -c.hot(now))) // stable: ties stay newest first
                 .toList();
+    }
+
+    public record CommentIn(Long studentId, String text) {}
+
+    /**
+     * "Write a comment" on Events: like a reply, the Student ID says who (no sign-in). Only a joined member who has no
+     * comment yet: one typed ID must never replace someone's words. Changing a comment goes through "Update my profile" (PIN).
+     */
+    @PostMapping("/comments")
+    @Transactional
+    public Comment comment(@RequestBody CommentIn in) {
+        Alumnus a = in.studentId() == null ? null : repo.findById(AlumnusRepository.currentId(in.studentId())).orElse(null);
+        if (a == null || a.getName() == null || a.isDeceased() || a.getStatus() == Alumnus.Status.PENDING)
+            throw StoryController.bad("No student with that Student ID.");
+        if (!a.isVerified())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Join first: open your profile and press “Update my profile”. Then you can comment.");
+        if (!StoryController.blank(a.getBio()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have a comment. To change it, press “Update my profile” on your profile.");
+        if (StoryController.blank(in.text())) throw StoryController.bad("Write a comment.");
+        a.setBio(StoryController.clip(in.text(), 2000));
+        a.setUpdatedAt(java.time.Instant.now());
+        repo.save(a);
+        return Comment.of(a, List.of());
     }
 
     /** Like (or, with {@code ?undo=true}, unlike) a comment. Anonymous: the browser remembers its own like. */

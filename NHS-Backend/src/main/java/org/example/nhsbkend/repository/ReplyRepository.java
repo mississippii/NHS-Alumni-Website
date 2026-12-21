@@ -14,4 +14,6 @@ public interface ReplyRepository extends JpaRepository<Reply, Long> {
     long countByCommentId(long commentId);
 
     void deleteByParentId(long parentId);
+
+    void deleteByCommentId(long commentId);
 }

@@ -32,6 +32,8 @@ export const listComments = () => get('/comments');
 /** Anonymous like: the server keeps only the count. */
 /** Reply to a comment as the student with this ID; parentId = the reply being answered. */
 export const addReply = (commentId, studentId, text, parentId) => post(`/comments/${commentId}/replies`, { studentId: +studentId, text, parentId });
+/** Post a comment from the Events page as the student with this ID (one per member). */
+export const addComment = (studentId, text) => post('/comments', { studentId: +studentId, text });
 export const likeComment = (id, undo) => post(`/comments/${id}/like${undo ? '?undo=true' : ''}`);
 export const checkRoll = (id, roll) => post(`/alumni/${id}/roll`, { roll: +roll });
 /** Home page: batch + group + SSC roll → { id } of that student's record. */

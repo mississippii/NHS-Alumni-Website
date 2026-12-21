@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/** Replies under members' comments: the replier types their Student ID (no sign-in) and shows with that record's name and photo. Only the admin deletes. */
+/** Replies under members' comments: the replier types their Student ID (no sign-in) and shows with that record's name and photo. Only the admin deletes replies and comments. */
 @RestController
 @RequestMapping("/api")
 public class ReplyController {
@@ -71,6 +71,18 @@ public class ReplyController {
         if (!admin.isAdmin(adminToken)) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in as admin.");
         replies.deleteByParentId(id);
         replies.deleteById(id);
+    }
+
+    /** Admin only: removes a member's comment (it's their profile's Comment field) with its likes and replies. */
+    @DeleteMapping("/admin/comments/{id}")
+    @Transactional
+    public void deleteComment(@RequestHeader(value = "X-Admin-Token", required = false) String adminToken, @PathVariable long id) {
+        if (!admin.isAdmin(adminToken)) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in as admin.");
+        Alumnus a = repo.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "That comment is gone."));
+        replies.deleteByCommentId(id);
+        a.setBio(null);
+        a.setLikes(0);
+        repo.save(a);
     }
 
     /** Replies for these comments: comment id → its replies, oldest first, with each writer's name and photo. */
